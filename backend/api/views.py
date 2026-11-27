@@ -4,8 +4,11 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth.models import User
+import logging
+from datetime import timedelta
+
 from django.db.models import Sum, Count, Q
-from datetime import datetime, timedelta
+from django.utils import timezone
 from .models import (
     Profile, Skill, JournalEntry, Project,
     LearningResource, CodeSnippet, Goal, CodingActivity
@@ -16,6 +19,30 @@ from .serializers import (
     LearningResourceSerializer, CodeSnippetSerializer,
     GoalSerializer, CodingActivitySerializer, DashboardStatsSerializer
 )
+
+logger = logging.getLogger(__name__)
+
+
+def calculate_streak(dates, today=None):
+    """Number of consecutive days with activity ending today.
+
+    If there is no activity yet today, the streak is still alive when it ends
+    yesterday (the day isn't over). `dates` may be in any order and may
+    contain duplicates. "Today" uses django.utils.timezone (settings.TIME_ZONE)
+    instead of the server's local clock.
+    """
+    if today is None:
+        today = timezone.localdate()
+    active_days = set(dates)
+    if not active_days:
+        return 0
+
+    day = today if today in active_days else today - timedelta(days=1)
+    streak = 0
+    while day in active_days:
+        streak += 1
+        day -= timedelta(days=1)
+    return streak
 
 
 @api_view(['POST'])
@@ -46,16 +73,9 @@ def dashboard_stats(request):
     user = request.user
     
     # Calculate current streak
-    activities = CodingActivity.objects.filter(user=user).order_by('-date')
-    streak = 0
-    if activities.exists():
-        current_date = datetime.now().date()
-        for activity in activities:
-            if activity.date == current_date - timedelta(days=streak):
-                streak += 1
-            else:
-                break
-    
+    activity_dates = CodingActivity.objects.filter(user=user).values_list('date', flat=True)
+    streak = calculate_streak(activity_dates)
+
     stats = {
         'total_journal_entries': JournalEntry.objects.filter(user=user).count(),
         'total_projects': Project.objects.filter(user=user).count(),
@@ -196,7 +216,7 @@ class CodingActivityViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def weekly_stats(self, request):
-        end_date = datetime.now().date()
+        end_date = timezone.localdate()
         start_date = end_date - timedelta(days=7)
         
         activities = CodingActivity.objects.filter(
@@ -209,7 +229,7 @@ class CodingActivityViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def monthly_stats(self, request):
-        end_date = datetime.now().date()
+        end_date = timezone.localdate()
         start_date = end_date - timedelta(days=30)
         
         activities = CodingActivity.objects.filter(
@@ -234,7 +254,7 @@ from .serializers import (
     GitHubStatsSerializer
 )
 from .github_service import sync_github_data
-from django.db.models import Sum, Count
+from .github_service import GitHubAPIError, GitHubRateLimitError
 from collections import Counter
 
 # Add these new ViewSets
@@ -269,8 +289,8 @@ class GitHubContributionViewSet(viewsets.ReadOnlyModelViewSet):
 def sync_github(request):
     """Sync GitHub data for the current user"""
     user = request.user
-    profile = user.profile
-    
+    profile, _ = Profile.objects.get_or_create(user=user)
+
     if not profile.github_username:
         return Response(
             {'error': 'GitHub username not set in profile'},
@@ -287,9 +307,16 @@ def sync_github(request):
             'message': 'GitHub data synced successfully',
             'stats': result
         })
-    except Exception as e:
+    except GitHubRateLimitError as e:
+        return Response({'error': str(e)}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+    except GitHubAPIError as e:
+        # 404 = unknown GitHub user; anything else is an upstream failure.
+        code = status.HTTP_400_BAD_REQUEST if e.status_code in (401, 404) else status.HTTP_502_BAD_GATEWAY
+        return Response({'error': str(e)}, status=code)
+    except Exception:
+        logger.exception("Unexpected error while syncing GitHub data for user %s", user.pk)
         return Response(
-            {'error': str(e)},
+            {'error': 'Unexpected error while syncing GitHub data.'},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
 
@@ -313,17 +340,9 @@ def github_stats(request):
     top_languages = dict(language_counts.most_common(5))
     
     # Calculate streak
-    contribution_dates = contributions.filter(count__gt=0).order_by('-date').values_list('date', flat=True)
-    streak = 0
-    if contribution_dates:
-        current_date = datetime.now().date()
-        for date in contribution_dates:
-            if date == current_date or date == current_date - timedelta(days=streak):
-                streak += 1
-                current_date = date
-            else:
-                break
-    
+    contribution_dates = contributions.filter(count__gt=0).values_list('date', flat=True)
+    streak = calculate_streak(contribution_dates)
+
     stats = {
         'total_repos': repos.count(),
         'total_commits': commits.count(),
@@ -331,7 +350,7 @@ def github_stats(request):
         'total_forks': total_forks,
         'top_languages': top_languages,
         'contribution_streak': streak,
-        'last_sync': user.profile.last_github_sync
+        'last_sync': Profile.objects.filter(user=user).values_list('last_github_sync', flat=True).first(),
     }
     
     serializer = GitHubStatsSerializer(stats)
@@ -343,9 +362,12 @@ def github_stats(request):
 def github_contribution_graph(request):
     """Get contribution graph data for the last 365 days"""
     user = request.user
-    days = int(request.query_params.get('days', 365))
-    
-    end_date = datetime.now().date()
+    try:
+        days = min(max(int(request.query_params.get('days', 365)), 1), 365)
+    except (TypeError, ValueError):
+        days = 365
+
+    end_date = timezone.localdate()
     start_date = end_date - timedelta(days=days)
     
     contributions = GitHubContribution.objects.filter(

@@ -11,6 +11,8 @@ from .models import (
 class ProfileAdmin(admin.ModelAdmin):
     list_display = ['user', 'github_username', 'created_at']
     search_fields = ['user__username', 'github_username']
+    # Never render the (decrypted) GitHub token in the admin.
+    exclude = ['github_access_token']
 
 @admin.register(Skill)
 class SkillAdmin(admin.ModelAdmin):
@@ -27,8 +29,9 @@ class JournalEntryAdmin(admin.ModelAdmin):
 @admin.register(Project)
 class ProjectAdmin(admin.ModelAdmin):
     list_display = ['name', 'user', 'status', 'is_featured', 'created_at']
-list_filter = ['status', 'is_featured']
-search_fields = ['name', 'description', 'user__username']
+    list_filter = ['status', 'is_featured']
+    search_fields = ['name', 'description', 'user__username']
+
 @admin.register(LearningResource)
 class LearningResourceAdmin(admin.ModelAdmin):
    search_fields = ['title', 'description', 'user__username']

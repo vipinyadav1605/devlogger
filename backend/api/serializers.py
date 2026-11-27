@@ -35,10 +35,25 @@ class RegisterSerializer(serializers.ModelSerializer):
 
 class ProfileSerializer(serializers.ModelSerializer):
     user = UserSerializer(read_only=True)
-    
+    # The GitHub token can be set/cleared but is never sent back to the client.
+    github_access_token = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, max_length=255,
+        trim_whitespace=True,
+    )
+    has_github_token = serializers.SerializerMethodField()
+
     class Meta:
         model = Profile
-        fields = '__all__'
+        fields = [
+            'id', 'user', 'bio', 'avatar', 'github_username',
+            'github_access_token', 'has_github_token',
+            'linkedin_url', 'website', 'last_github_sync',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'user', 'last_github_sync', 'created_at', 'updated_at']
+
+    def get_has_github_token(self, obj):
+        return bool(obj.github_access_token)
 
 
 class SkillSerializer(serializers.ModelSerializer):

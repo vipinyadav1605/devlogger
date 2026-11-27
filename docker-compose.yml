@@ -26,7 +26,8 @@ services:
 
     container_name: devlogger_backend
 
-    command: gunicorn devlogger.wsgi:application --bind 0.0.0.0:8000
+    # No `command:` override: the image CMD runs migrations + collectstatic
+    # before starting gunicorn on port 8000.
 
     ports:
       - "8000:8000"
@@ -46,12 +47,9 @@ services:
 
     container_name: devlogger_frontend
 
+    # The image is a static React build served by nginx on port 80.
     ports:
-      - "3000:3000"
-
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
+      - "3000:80"
 
     depends_on:
       - backend

@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 const API_URL = process.env.REACT_APP_API_URL;
-console.log(API_URL,'here is the url')
+
 const api = axios.create({
   baseURL: API_URL,
   headers: {
@@ -23,23 +23,48 @@ api.interceptors.request.use(
   }
 );
 
+// A single in-flight refresh shared by all requests that fail with 401.
+// The backend rotates refresh tokens and blacklists the old one, so firing
+// several refreshes in parallel with the same token would log the user out.
+let refreshPromise = null;
+
+const refreshAccessToken = async () => {
+  const refreshToken = localStorage.getItem('refresh_token');
+  if (!refreshToken) {
+    throw new Error('No refresh token');
+  }
+  // Use a bare axios call (not `api`) so this request skips the interceptors.
+  const response = await axios.post(
+    'api/auth/refresh/',
+    { refresh: refreshToken },
+    { baseURL: API_URL }
+  );
+  const { access, refresh } = response.data;
+  localStorage.setItem('access_token', access);
+  // With ROTATE_REFRESH_TOKENS the server returns a new refresh token and the
+  // old one becomes invalid, so it must be stored too.
+  if (refresh) {
+    localStorage.setItem('refresh_token', refresh);
+  }
+  return access;
+};
+
 // Response interceptor to handle token refresh
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
       originalRequest._retry = true;
 
       try {
-        const refreshToken = localStorage.getItem('refresh_token');
-        const response = await axios.post(`${API_URL}/auth/refresh/`, {
-          refresh: refreshToken,
-        });
-
-        const { access } = response.data;
-        localStorage.setItem('access_token', access);
+        if (!refreshPromise) {
+          refreshPromise = refreshAccessToken().finally(() => {
+            refreshPromise = null;
+          });
+        }
+        const access = await refreshPromise;
 
         originalRequest.headers.Authorization = `Bearer ${access}`;
         return api(originalRequest);

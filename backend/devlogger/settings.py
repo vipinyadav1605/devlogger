@@ -21,6 +21,7 @@ INSTALLED_APPS = [
     # Third party apps
     'rest_framework',
     'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
     'corsheaders',
     'django_filters',
     
@@ -67,9 +68,11 @@ WSGI_APPLICATION = 'devlogger.wsgi.application'
 
 import dj_database_url
 
+# DATABASE_URL (e.g. postgres://user:pass@host:5432/db) is used when set;
+# otherwise fall back to a local SQLite file for development and tests.
 DATABASES = {
     "default": dj_database_url.config(
-        default=os.getenv("DATABASE_URL")
+        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}"
     )
 }
 # DATABASES = {
@@ -129,9 +132,11 @@ REST_FRAMEWORK = {
 }
 
 # JWT Settings
+# Short-lived access tokens; refresh tokens are rotated on every refresh and
+# the old one is blacklisted (requires rest_framework_simplejwt.token_blacklist).
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(days=7),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=30),
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True,
     'AUTH_HEADER_TYPES': ('Bearer',),
@@ -149,3 +154,26 @@ CORS_ALLOWED_ORIGINS = os.getenv(
     "http://localhost:3000,http://127.0.0.1:3000"
 ).split(",")
 CORS_ALLOW_CREDENTIALS = True
+
+# Key used to encrypt GitHub access tokens at rest (Fernet, 32 url-safe base64 bytes).
+# Generate one with:
+#   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# If unset, a key is derived from SECRET_KEY (see api/fields.py).
+GITHUB_TOKEN_ENCRYPTION_KEY = os.getenv("GITHUB_TOKEN_ENCRYPTION_KEY")
+
+# Timeout (seconds) for calls to the GitHub REST API.
+GITHUB_API_TIMEOUT = int(os.getenv("GITHUB_API_TIMEOUT", "10"))
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {
+        "console": {"class": "logging.StreamHandler"},
+    },
+    "loggers": {
+        "api": {
+            "handlers": ["console"],
+            "level": os.getenv("API_LOG_LEVEL", "INFO"),
+        },
+    },
+}

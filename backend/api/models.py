@@ -2,19 +2,7 @@ from django.db import models
 from django.contrib.auth.models import User
 from django.core.validators import MinValueValidator, MaxValueValidator
 
-class Profile(models.Model):
-    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
-    bio = models.TextField(blank=True)
-    avatar = models.ImageField(upload_to='avatars/', blank=True, null=True)
-    github_username = models.CharField(max_length=100, blank=True)
-    linkedin_url = models.URLField(blank=True)
-    website = models.URLField(blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    def __str__(self):
-        return f"{self.user.username}'s Profile"
-
+from .fields import EncryptedTextField
 
 class Skill(models.Model):
     PROFICIENCY_CHOICES = [
@@ -215,17 +203,17 @@ class CodingActivity(models.Model):
 
 
 
-# github integration 
-# Find the Profile model and update it
+# GitHub integration
 class Profile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
     bio = models.TextField(blank=True)
     avatar = models.ImageField(upload_to='avatars/', blank=True, null=True)
     github_username = models.CharField(max_length=100, blank=True)
-    github_access_token = models.CharField(max_length=255, blank=True)  # NEW
+    # Encrypted at rest (Fernet); never returned by the API (see ProfileSerializer).
+    github_access_token = EncryptedTextField(blank=True)
     linkedin_url = models.URLField(blank=True)
     website = models.URLField(blank=True)
-    last_github_sync = models.DateTimeField(null=True, blank=True)  # NEW
+    last_github_sync = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -233,7 +221,6 @@ class Profile(models.Model):
         return f"{self.user.username}'s Profile"
 
 
-# Add new model for GitHub data
 class GitHubRepository(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='github_repos')
     name = models.CharField(max_length=255)
@@ -261,16 +248,21 @@ class GitHubRepository(models.Model):
 
 class GitHubCommit(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='github_commits')
-    sha = models.CharField(max_length=40, unique=True)
+    sha = models.CharField(max_length=40)
     message = models.TextField()
     repository = models.CharField(max_length=255)
     commit_date = models.DateTimeField()
     additions = models.IntegerField(default=0)
     deletions = models.IntegerField(default=0)
     total_changes = models.IntegerField(default=0)
-    
+
     class Meta:
         ordering = ['-commit_date']
+        constraints = [
+            # The same commit can legitimately appear for several users
+            # (e.g. a shared repo), so uniqueness is per user, not global.
+            models.UniqueConstraint(fields=['user', 'sha'], name='unique_commit_sha_per_user'),
+        ]
 
     def __str__(self):
         return f"{self.repository} - {self.sha[:7]}"

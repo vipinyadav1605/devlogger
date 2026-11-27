@@ -24,3 +24,22 @@ coverage/
 
 # macOS
 .DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.pytest_cache/
+htmlcov/
+.coverage
+
+# Django local artefacts
+db.sqlite3
+staticfiles/
+media/
+
+# IDE / OS
+.idea/
+Thumbs.db
+*.swp
